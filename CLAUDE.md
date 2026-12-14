@@ -67,6 +67,9 @@ docs/                  SPEC.md and design notes
 - `npm run typecheck` — `tsc -b` (both tsconfigs set `noEmit`)
 - `npm run lint` — ESLint (also enforces "no React in `engine/` or `gen/`")
 - `npm run test` — Vitest, single run (`npm run test:watch` for watch mode)
+  Always go through these scripts, not `npx vitest`: they start Vitest via `scripts/vitest.mjs`, which works
+  around a Vitest-on-Windows bug (every test file fails with `Cannot read properties of undefined (reading 'config')`
+  when the shell's working directory has a lower-case drive letter). Details: `docs/DECISIONS.md` D15.
 
 Tests live next to the code as `*.test.ts`. TypeScript is pinned to `~6.0` because typescript-eslint
 does not support TS 7 yet — don't bump it without checking that peer range.

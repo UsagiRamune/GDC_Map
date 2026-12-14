@@ -149,3 +149,20 @@ The spec only requires a parent fallback. Also implemented, all in `ChunkManager
   localStorage.
 - After Enter in the seed box or a mouse drag on the slider, focus returns to the page so WASD and
   the arrow keys pan the map again.
+
+### D15. Tests are started through `scripts/vitest.mjs` (Vitest + Windows drive-letter bug)
+- **Symptom:** now and then every test file failed before running a single test:
+  `TypeError: Cannot read properties of undefined (reading 'config')` at the first `describe`,
+  "13 failed, no tests". A second run sometimes passed, so it looked like a flake.
+- **Cause (reproduced 100 %):** it depends only on how the shell spells the drive letter. Started
+  from `d:\Github\GDC_Map` (lower case — what some editor/agent terminals pass on), Node loads
+  Vitest as `file:///d:/…`, while Vite resolves the `vitest` import of the test files to
+  `file:///D:/…`. Node treats those as two different modules, so the tests call a second copy of
+  Vitest that was never initialised. From `D:\…` everything matches and it works. Vitest 5.1.2 is
+  the latest release, so there is no fixed version to upgrade to.
+- **Decided:** `npm run test` / `npm run test:watch` run `node scripts/vitest.mjs`, which starts
+  Vitest through an upper-case drive letter. Verified from `d:/…`, `D:/…` and `d:/github/gdc_map`:
+  all pass. Calling `npx vitest` directly from a lower-case shell still fails — use the scripts.
+- **Remove when:** a Vitest release fixes it (check by running `npx vitest run` from a `d:\` shell).
+- **History note:** commit `f83b0b6` (chunk manager) was made while this was happening and was
+  mistaken for a passing run; the tests of that commit were re-run afterwards and pass.
