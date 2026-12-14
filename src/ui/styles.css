@@ -89,6 +89,54 @@ input:focus-visible {
   flex: 1;
 }
 
+.toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.toolbar-group label {
+  color: var(--text-dim);
+}
+
+.toolbar-hint {
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.toolbar-value {
+  min-width: 2.2em;
+  font-variant-numeric: tabular-nums;
+}
+
+.seed-input {
+  width: 11em;
+  padding: 3px 7px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.seed-input[aria-invalid='true'] {
+  border-color: #c96a6a;
+}
+
+.sea-level-input {
+  width: 150px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button:disabled:hover {
+  border-color: var(--border);
+}
+
 .toolbar-check {
   display: inline-flex;
   align-items: center;

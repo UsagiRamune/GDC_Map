@@ -136,3 +136,16 @@ The spec only requires a parent fallback. Also implemented, all in `ChunkManager
   work on a Thai layout. While hidden the overlay does no work.
 - **FPS** is frames ÷ real time over the last 250 ms, shown with the longest frame of that interval
   — the second number is what reveals a stutter that an average hides.
+
+### D14. Seed and sea-level controls
+- **Regenerate** applies the seed in the box (Enter does the same). If the seed is unchanged it
+  regenerates anyway — every chunk on screen is generated again and comes back identical, which is
+  the visible proof of determinism. **Random** picks a new 32-bit seed.
+- **Sea level slider** (0–1, step 0.01): the store, and so the engine, is updated at most every
+  150 ms while dragging, plus once on release. Each update regenerates the chunks on screen; the
+  old picture stays up and cross-fades, so dragging never blanks the map.
+- **Not persisted yet:** seed and sea level reset to 1 / 0.30 on reload. Saving belongs to the map
+  document (Dexie later; `maps.seed` and, for the sea level, `maps.settings` in §7), not to ad-hoc
+  localStorage.
+- After Enter in the seed box or a mouse drag on the slider, focus returns to the page so WASD and
+  the arrow keys pan the map again.
