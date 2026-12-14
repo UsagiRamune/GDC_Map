@@ -1,13 +1,13 @@
 import { Viewport } from 'pixi-viewport'
-import { Application, Container, Graphics, Sprite } from 'pixi.js'
-import { chunkBounds, maxLod } from '../lib/chunks.ts'
+import { Application, Graphics } from 'pixi.js'
 import type { Camera } from '../lib/coords.ts'
 import { clampCamera, fitScale } from '../lib/coords.ts'
 import { clamp } from '../lib/math.ts'
 import type { Rect, Size } from '../types/geometry.ts'
-import type { ChunkCoord, TerrainParams } from '../types/terrain.ts'
+import type { TerrainParams } from '../types/terrain.ts'
 import type { WorldSize } from '../types/world.ts'
-import { createChunkTexture } from './chunkTexture.ts'
+import type { ChunkStats } from './ChunkManager.ts'
+import { ChunkManager } from './ChunkManager.ts'
 import { KeyboardNav } from './KeyboardNav.ts'
 import { TerrainWorkerPool } from './TerrainWorkerPool.ts'
 
@@ -23,13 +23,17 @@ const FLY_DURATION_MS = 450
 const BACKGROUND_COLOR = 0x0e1116
 const OCEAN_COLOR = 0x1d3f63
 
+/** The part of the terrain parameters the user controls; the world size is fixed per engine. */
+export type TerrainSettings = Pick<TerrainParams, 'seed' | 'seaLevel'>
+
 export interface MapEngineOptions {
   world: WorldSize
+  terrain: TerrainSettings
 }
 
 /**
- * Owns the Pixi application and the camera. React never touches Pixi directly: it creates one
- * engine per canvas host element and talks to it through the methods below.
+ * Owns the Pixi application, the camera and the terrain. React never touches Pixi directly: it
+ * creates one engine per canvas host element and talks to it through the public methods below.
  */
 export class MapEngine {
   static async create(host: HTMLElement, options: MapEngineOptions): Promise<MapEngine> {
@@ -54,7 +58,7 @@ export class MapEngine {
   private readonly keyboard: KeyboardNav
   private readonly resizeObserver: ResizeObserver
   private readonly pool: TerrainWorkerPool
-  private readonly terrainLayer = new Container()
+  private readonly chunks: ChunkManager
   private screen: Size
   private minScale = 0
   private hasFitted = false
@@ -89,17 +93,22 @@ export class MapEngine {
       .clamp({ direction: 'all', underflow: 'center' })
     this.updateZoomLimits()
 
-    // Ocean-coloured backdrop the size of the world, shown wherever terrain is not drawn yet.
+    // Ocean-coloured backdrop the size of the world, shown until the first chunk has loaded.
     const backdrop = new Graphics().rect(0, 0, this.world.width, this.world.height).fill(OCEAN_COLOR)
     backdrop.label = 'world-backdrop'
     this.viewport.addChild(backdrop)
 
-    this.terrainLayer.label = 'terrain'
-    this.viewport.addChild(this.terrainLayer)
     this.pool = new TerrainWorkerPool()
-    void this.showRootChunk()
+    this.chunks = new ChunkManager({
+      world: this.world,
+      pool: this.pool,
+      params: this.terrainParams(options.terrain),
+    })
+    this.viewport.addChild(this.chunks.container)
 
     this.keyboard = new KeyboardNav(() => this.fitWorld())
+    // Added after the viewport registered its own ticker callback, so each frame runs
+    // viewport input → this → render, and chunks are chosen for the camera about to be drawn.
     app.ticker.add(this.onTick)
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize())
@@ -114,6 +123,7 @@ export class MapEngine {
     this.keyboard.destroy()
     this.app.ticker.remove(this.onTick)
     this.pool.destroy()
+    this.chunks.destroy()
     // The viewport unhooks itself from the ticker when destroyed, so it has to go first:
     // app.destroy() tears the ticker down before the stage, and removing a listener from a
     // destroyed ticker throws.
@@ -146,6 +156,7 @@ export class MapEngine {
         removeOnInterrupt: true,
       })
     } else {
+      this.viewport.plugins.remove('animate')
       this.applyCamera(target)
     }
   }
@@ -162,26 +173,27 @@ export class MapEngine {
     return { centerX: center.x, centerY: center.y, scale: this.viewport.scaled }
   }
 
+  /**
+   * Regenerate the terrain from a new seed and/or sea level. What is on screen stays visible and
+   * cross-fades into the new terrain as chunks arrive.
+   */
+  setTerrain(settings: TerrainSettings): void {
+    this.chunks.setParams(this.terrainParams(settings))
+  }
+
+  /** Live chunk/LOD counters (the same object every call; read it, don't keep it). */
+  getChunkStats(): Readonly<ChunkStats> {
+    return this.chunks.getStats()
+  }
+
   // ───────────────────────────── internals ─────────────────────────────
 
-  /** Temporary: prove the worker round trip by showing the coarsest chunk over the whole world. */
-  private async showRootChunk(): Promise<void> {
-    const coord: ChunkCoord = { lod: maxLod(this.world), cx: 0, cy: 0 }
-    const params: TerrainParams = {
-      seed: 1,
-      seaLevel: 0.5,
+  private terrainParams(settings: TerrainSettings): TerrainParams {
+    return {
+      seed: settings.seed,
+      seaLevel: settings.seaLevel,
       worldWidth: this.world.width,
       worldHeight: this.world.height,
-    }
-    try {
-      const { bitmap } = await this.pool.run({ ...coord, params })
-      const sprite = new Sprite(createChunkTexture(bitmap, coord, this.world))
-      const bounds = chunkBounds(coord)
-      sprite.position.set(bounds.x, bounds.y)
-      sprite.scale.set(2 ** coord.lod)
-      this.terrainLayer.addChild(sprite)
-    } catch (cause) {
-      if (!this.destroyed) console.error('Root chunk generation failed', cause)
     }
   }
 
@@ -218,11 +230,18 @@ export class MapEngine {
       this.applyCamera(clampCamera({ ...camera, scale }, this.screen, this.world))
     }
     // Resizing clears the canvas; draw right away so it never shows an empty frame.
+    this.updateChunks(0)
     this.app.render()
   }
 
   private readonly onTick = (): void => {
-    if (this.keyboard.active) this.applyKeyboard(this.app.ticker.deltaMS / 1000)
+    const deltaMs = this.app.ticker.deltaMS
+    if (this.keyboard.active) this.applyKeyboard(deltaMs / 1000)
+    this.updateChunks(deltaMs)
+  }
+
+  private updateChunks(deltaMs: number): void {
+    this.chunks.update(this.getViewBounds(), this.viewport.scaled * this.app.renderer.resolution, deltaMs)
   }
 
   private applyKeyboard(dt: number): void {

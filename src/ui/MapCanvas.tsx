@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { bindEngineToStore } from '../data/engineBinding.ts'
 import { mapStore } from '../data/mapStore.ts'
 import { setEngine } from '../engine/engineHandle.ts'
 import { MapEngine } from '../engine/MapEngine.ts'
@@ -17,8 +18,10 @@ export function MapCanvas() {
 
     let disposed = false
     let engine: MapEngine | null = null
+    let unbind: (() => void) | null = null
 
-    MapEngine.create(host, { world: mapStore.getState().world })
+    const { world, seed, seaLevel } = mapStore.getState()
+    MapEngine.create(host, { world, terrain: { seed, seaLevel } })
       .then((created) => {
         // React StrictMode mounts effects twice in dev; drop the engine from the discarded mount.
         if (disposed) {
@@ -27,6 +30,12 @@ export function MapCanvas() {
         }
         engine = created
         setEngine(created)
+        // The store may have changed while Pixi was starting up.
+        const latest = mapStore.getState()
+        if (latest.seed !== seed || latest.seaLevel !== seaLevel) {
+          created.setTerrain({ seed: latest.seed, seaLevel: latest.seaLevel })
+        }
+        unbind = bindEngineToStore(created)
       })
       .catch((cause: unknown) => {
         console.error('Failed to start the map engine', cause)
@@ -35,6 +44,7 @@ export function MapCanvas() {
 
     return () => {
       disposed = true
+      unbind?.()
       if (engine) {
         setEngine(null)
         engine.destroy()
