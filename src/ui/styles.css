@@ -89,6 +89,18 @@ input:focus-visible {
   flex: 1;
 }
 
+.toolbar-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.toolbar-check input {
+  margin: 0;
+}
+
 /* ── map canvas ──────────────────────────────────────────── */
 
 .map-canvas {
@@ -118,4 +130,23 @@ input:focus-visible {
   padding: 24px;
   color: #f0a8a8;
   text-align: center;
+}
+
+/* ── debug overlay (DOM owned by the engine) ─────────────── */
+
+.debug-overlay {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  margin: 0;
+  padding: 6px 9px;
+  font: 12px/1.45 ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  color: #d7e3f0;
+  background: rgb(10 13 18 / 78%);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  /* Never in the way of dragging the map. */
+  pointer-events: none;
+  user-select: none;
+  white-space: pre;
 }

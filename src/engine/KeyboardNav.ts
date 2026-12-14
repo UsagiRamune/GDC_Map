@@ -1,3 +1,5 @@
+import { isTypingTarget } from '../lib/dom.ts'
+
 /**
  * Tracks which navigation keys are held. Uses `KeyboardEvent.code` (physical keys) so WASD works
  * no matter which keyboard layout is active (e.g. Thai).
@@ -24,15 +26,7 @@ const ZOOM_KEYS: Readonly<Record<string, number>> = {
 
 const FIT_KEYS: ReadonlySet<string> = new Set(['Digit0', 'Numpad0', 'Home', 'KeyF'])
 
-function isTypingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false
-  if (target.isContentEditable) return true
-  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true
-  // Sliders, checkboxes and buttons don't take text, so WASD still pans while one has focus.
-  // Arrow keys are left to the control (handled in onKeyDown).
-  return target instanceof HTMLInputElement && !['range', 'checkbox', 'radio', 'button'].includes(target.type)
-}
-
+/** WASD still pans while a slider or checkbox has focus, but its arrow keys are left to it. */
 function isArrowKeyOnControl(event: KeyboardEvent): boolean {
   return event.code.startsWith('Arrow') && event.target instanceof HTMLInputElement
 }

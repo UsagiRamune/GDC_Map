@@ -127,3 +127,12 @@ The spec only requires a parent fallback. Also implemented, all in `ChunkManager
   will store a seed, not pixels, so once real maps exist the generator must not change by accident;
   that test fails if it does. Changing the terrain on purpose means updating those hashes — and,
   from Phase 5 on, thinking about maps already saved.
+
+### D13. Debug overlay is engine-owned DOM, toggled from the store
+- **Decided:** the overlay is a `<pre>` the engine adds over its canvas and rewrites 4× per second
+  (`engine/DebugOverlay`). React only holds the on/off flag (`showDebug` in the store); FPS and
+  camera position never enter React state (CLAUDE.md: no per-frame data in React).
+- **Toggle:** the "Debug" checkbox, or the `` ` `` key (left of 1) or `F3`. Physical keys, so they
+  work on a Thai layout. While hidden the overlay does no work.
+- **FPS** is frames ÷ real time over the last 250 ms, shown with the longest frame of that interval
+  — the second number is what reveals a stutter that an average hides.

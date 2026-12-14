@@ -8,6 +8,7 @@ import type { TerrainParams } from '../types/terrain.ts'
 import type { WorldSize } from '../types/world.ts'
 import type { ChunkStats } from './ChunkManager.ts'
 import { ChunkManager } from './ChunkManager.ts'
+import { DebugOverlay } from './DebugOverlay.ts'
 import { KeyboardNav } from './KeyboardNav.ts'
 import { TerrainWorkerPool } from './TerrainWorkerPool.ts'
 
@@ -59,6 +60,7 @@ export class MapEngine {
   private readonly resizeObserver: ResizeObserver
   private readonly pool: TerrainWorkerPool
   private readonly chunks: ChunkManager
+  private readonly debug: DebugOverlay
   private screen: Size
   private minScale = 0
   private hasFitted = false
@@ -106,6 +108,13 @@ export class MapEngine {
     })
     this.viewport.addChild(this.chunks.container)
 
+    this.debug = new DebugOverlay(host, () => ({
+      camera: this.getCamera(),
+      view: this.getViewBounds(),
+      resolution: this.app.renderer.resolution,
+      chunks: this.chunks.getStats(),
+    }))
+
     this.keyboard = new KeyboardNav(() => this.fitWorld())
     // Added after the viewport registered its own ticker callback, so each frame runs
     // viewport input → this → render, and chunks are chosen for the camera about to be drawn.
@@ -122,6 +131,7 @@ export class MapEngine {
     this.resizeObserver.disconnect()
     this.keyboard.destroy()
     this.app.ticker.remove(this.onTick)
+    this.debug.destroy()
     this.pool.destroy()
     this.chunks.destroy()
     // The viewport unhooks itself from the ticker when destroyed, so it has to go first:
@@ -181,6 +191,11 @@ export class MapEngine {
     this.chunks.setParams(this.terrainParams(settings))
   }
 
+  /** Show or hide the debug overlay (FPS, LOD, chunk counters, camera position). */
+  setDebugVisible(visible: boolean): void {
+    this.debug.setVisible(visible)
+  }
+
   /** Live chunk/LOD counters (the same object every call; read it, don't keep it). */
   getChunkStats(): Readonly<ChunkStats> {
     return this.chunks.getStats()
@@ -238,6 +253,8 @@ export class MapEngine {
     const deltaMs = this.app.ticker.deltaMS
     if (this.keyboard.active) this.applyKeyboard(deltaMs / 1000)
     this.updateChunks(deltaMs)
+    // elapsedMS is the real time between frames (deltaMS is capped and speed-scaled).
+    this.debug.frame(this.app.ticker.elapsedMS)
   }
 
   private updateChunks(deltaMs: number): void {
