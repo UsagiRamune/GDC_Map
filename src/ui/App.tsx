@@ -1,13 +1,12 @@
+import { MapCanvas } from './MapCanvas.tsx'
+import { Toolbar } from './Toolbar.tsx'
+
 export function App() {
   return (
     <div className="app">
-      <header className="app-toolbar">
-        <span className="app-title">GDC Map</span>
-        <span className="app-phase">Phase 1 — scaffold</span>
-      </header>
-      {/* The engine (PixiJS + pixi-viewport) mounts its canvas here in the next step. */}
+      <Toolbar />
       <main className="app-stage">
-        <p className="app-placeholder">Map canvas goes here.</p>
+        <MapCanvas />
       </main>
     </div>
   )
