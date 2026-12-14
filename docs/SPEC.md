@@ -1,6 +1,6 @@
 # GDC_Map — Specification
 
-Status: draft v0.1 (2026-12-15). Owner: Yuuko.
+Status: draft v0.2 (2026-12-15) — 2:1 world, nested polities schema applied. Owner: Yuuko.
 
 ## 1. Goal
 
@@ -18,11 +18,11 @@ Non-goals (for now): multiplayer real-time editing, battle maps / dungeon maps, 
 | Navigation | Free pan (drag, WASD/arrows), smooth zoom (wheel/pinch) around cursor, zoom-to-fit, minimap |
 | Terrain | Generate from seed (continents, coastline, height); sea level slider; raise/lower/smooth brush; biome painting (forest, desert, snow, swamp, grassland, …) |
 | Environment | Stamp assets (mountains, trees, hills, ruins…) with scatter brush; custom asset packs (her own art) |
-| Cities | Place settlements (capital, city, town, village, landmark) with name, population, faction, tags |
-| Borders | Draw/edit region polygons per faction; snap to coast; show area; border history by chapter (later) |
+| Cities | Place settlements (capital, city, town, village, landmark) with name, population, polity, tags |
+| Borders | Draw/edit region polygons per polity (nested: empire → kingdom → duchy …); snap to coast; show area; border history by chapter (later) |
 | Routes | Roads, rivers, sea routes as polylines; character journey paths with travel-time estimate (later) |
 | Labels | Text labels for regions, seas, mountain ranges; curved labels along a path |
-| Data panel | Table of all features: search, sort, filter by type/faction/tag/chapter; click a row → camera flies there |
+| Data panel | Table of all features: search, sort, filter by type/polity/tag/chapter; click a row → camera flies there |
 | Notes | Notes attached to any feature, linked to chapter numbers |
 | Persistence | Local-first (IndexedDB) + optional cloud sync (Supabase) |
 | Export | High-resolution PNG of a selected area or the whole map |
@@ -45,7 +45,7 @@ Non-goals (for now): multiplayer real-time editing, battle maps / dungeon maps, 
 ```
 
 - **UI layer**: panels, toolbar, tables. Never per-frame.
-- **Store**: document state (features, factions, notes, settings, active tool). Undo history lives here.
+- **Store**: document state (features, polities, notes, settings, active tool). Undo history lives here.
 - **Engine**: owns the Pixi Application, viewport, layers, chunk manager, feature renderers, hit testing.
   Exposes a small API: `flyTo`, `setTool`, `setLayerVisible`, `onPointer…`, `getViewBounds`.
 - **Workers**: generate terrain chunks from `(seed, lod, cx, cy, edits)` and return an `ImageBitmap`
@@ -54,15 +54,20 @@ Non-goals (for now): multiplayer real-time editing, battle maps / dungeon maps, 
 ## 4. World & coordinates
 
 - World units: `1 unit = 1 pixel at the most detailed zoom (LOD 0)`.
-- Default world size: `16384 × 16384` units (configurable per map, power of two).
+- Default world size: **`32768 × 16384` units (2:1 landscape)**. Configurable per map; width and height
+  must each be a **multiple of 512** (chunk size). They do NOT need to be powers of two or equal.
 - Origin top-left, +x right, +y down (matches Pixi). PostGIS stores the same numbers with SRID 0.
 - Distance scale: per-map setting `unitsPerKm` for travel/area calculations.
+- Zoom-to-fit fits the whole 2:1 world into the viewport (letterboxed on taller screens).
 
 ## 5. Terrain: chunks & LOD
 
 - Chunk texture size: `512 × 512` px.
-- LOD quadtree: a chunk at level `n` covers `512 · 2ⁿ` world units. For 16384 world: levels `0..5`
-  (level 5 = whole world in one chunk).
+- LOD quadtree: a chunk at level `n` covers `512 · 2ⁿ` world units on each side.
+  `maxLod = ceil(log2(max(width, height) / 512))`. For 32768 × 16384: levels `0..6`; at level 6 the
+  world is a **2 × 1** grid of chunks (only the top row exists). In general, at level `n` the grid is
+  `ceil(width / (512·2ⁿ)) × ceil(height / (512·2ⁿ))`; never request chunks outside that grid, and
+  chunks that overhang the world edge are clipped/masked to the world bounds.
 - Pick LOD from viewport scale: the level where one texture pixel ≈ one screen pixel.
 - Only chunks intersecting the view (+1 chunk margin) are requested. Keep an LRU texture cache
   (start at ~256 textures; tune by measuring GPU memory). Destroy evicted textures.
@@ -75,6 +80,10 @@ Non-goals (for now): multiplayer real-time editing, battle maps / dungeon maps, 
 - `fbm` = fractal simplex noise. **More octaves at finer LOD** → detail appears when zooming in, and
   the coarse shape stays identical because lower octaves are the same at every level.
 - `continentMask` gives large land masses (low-frequency noise and/or user-placed continent seeds).
+- **Isotropic sampling:** noise is sampled at `(x, y) / featureScale` with ONE scale for both axes.
+  Never normalize x by width and y by height separately — on a 2:1 world that stretches every
+  continent horizontally. Edge falloff (ocean near the world border) is computed per axis from the
+  distance to the nearest edge, so it also works for non-square worlds.
 - Biome = f(height, moisture, temperature), overridden by painted biome where present.
 - Coloring: biome palette + hillshade from height gradient.
 
@@ -104,33 +113,54 @@ Everything that isn't terrain is a feature with world-coordinate geometry:
 
 ## 7. Data model (Supabase, Postgres + PostGIS)
 
-```sql
-create extension if not exists postgis;
+**Already applied** to project `fjmeqkctouakibnvkbjh`. Source of truth: `supabase/migrations/`.
+Read the migration SQL for exact columns/constraints; summary:
 
-maps        (id uuid pk, owner uuid → auth.users, name text, seed bigint,
-             width int, height int, units_per_km real, settings jsonb,
-             created_at, updated_at)
-
-factions    (id uuid pk, map_id → maps, name text, color text, tags text[], props jsonb)
-
-features    (id uuid pk, map_id → maps, type text, name text,
-             geom geometry(Geometry, 0),
-             faction_id → factions null, tags text[], min_zoom real, max_zoom real,
-             chapter_from int null, chapter_to int null,
-             props jsonb, created_at, updated_at, deleted_at null)
-             -- indexes: gist(geom), (map_id, type), gin(tags), gin(props)
-
-notes       (id uuid pk, map_id → maps, feature_id → features null,
-             chapter int null, title text, body text, created_at, updated_at)
-
-edit_tiles  (map_id → maps, kind text /* 'height' | 'biome' */, tx int, ty int,
-             storage_path text, updated_at, pk(map_id, kind, tx, ty))
-             -- binary tile data lives in Supabase Storage bucket `edit-tiles`
+```
+maps              id, owner_id → auth.users, name, seed, width (32768), height (16384),
+                  units_per_km, settings jsonb, timestamps, deleted_at
+polities          id, map_id, name, kind (empire|kingdom|principality|duchy|county|march|barony|
+                  free_city|city_state|theocracy|republic|confederation|league|tribe|province|
+                  district|other), is_sovereign, color, capital_feature_id → features,
+                  tags[], chapter_from/to, sort_order, props jsonb, timestamps, deleted_at
+polity_relations  id, map_id, subject_id → polities, overlord_id → polities,
+                  relation (part_of|vassal|member_state|protectorate|tributary|personal_union|
+                  autonomous|occupied), is_primary, chapter_from/to, props, timestamps, deleted_at
+features          id, map_id, type (settlement|landmark|asset|region|route|label), subtype, name,
+                  geom geometry(Geometry, 0), polity_id → polities, tags[], min/max_zoom,
+                  chapter_from/to, props jsonb, timestamps, deleted_at
+notes             id, map_id, feature_id?, polity_id?, chapter, title, body, tags[], timestamps
+edit_tiles        (map_id, kind height|biome, tx, ty) pk, storage_path, updated_at
 ```
 
-- RLS on every table: owner of the map only.
+### Nested polities (empires inside empires)
+
+Political structure is a **graph, not a single parent column**, because a polity can sit under
+several overlords (e.g. a duchy that is a vassal of a kingdom *and* a member state of an
+HRE-style empire), and those ties change by chapter.
+
+- `polities` = the entities (any level: empire → kingdom → duchy → county, free cities,
+  administrative provinces with `is_sovereign = false`).
+- `polity_relations` = edges "subject is under overlord", typed and chapter-ranged.
+  `is_primary` marks the parent used for the main tree view (keep at most one per subject per chapter).
+- Trigger guards: same map only; **no cycles** (an empire can't end up inside its own member).
+- Territory: `region` features belong to the **lowest** polity that owns them. A parent's territory
+  is computed, never stored twice.
+- SQL helpers (all respect RLS):
+  - `polity_tree(map_id, chapter?)` → rows `(polity_id, parent_id, relation, depth, path)`
+  - `polity_descendants(polity_id, chapter?)` → every polity under it (all relation types), incl. itself
+  - `polity_territory(polity_id, chapter?)` → union geometry of its regions and all descendants'
+- Settlements/landmarks link to a polity via `features.polity_id`; "all cities in the Empire" =
+  features whose polity_id is in `polity_descendants(empire)`.
+- Client mirrors this: the data panel shows polities as a collapsible tree and filters
+  "in polity X" include descendants.
+
+### Other rules
+- RLS on every table: only the map owner (`maps.owner_id = auth.uid()`).
+- Geometry type must match feature type (CHECK constraint).
 - Soft delete (`deleted_at`) so sync can propagate deletions.
 - Dexie mirrors the same tables locally (+ a `dirty` flag / `updated_at` for sync).
+- New DB changes = a new file in `supabase/migrations/` named `<timestamp>_<name>.sql`; never edit applied ones.
 
 ## 8. Sync strategy (phase 5)
 
@@ -170,10 +200,13 @@ holes or flashing, stays ~60 fps while panning, and the same seed always produce
 - Feature types from §6 with create/select/move/edit tools; property inspector panel.
 - Region drawing with Turf ops (union, subtract, snap to coastline); auto area.
 - Labels incl. curved labels along a path. min/max zoom visibility.
-- Supabase migrations for the schema in §7 (local only use until phase 5).
+- Polity editor: create polities, nest them (drag in a tree), set relation type + chapter range,
+  assign regions/settlements; parent borders drawn as the union of children (thicker line, own color).
+- Local Dexie schema mirrors §7 (the Supabase schema already exists; no cloud use until phase 5).
 
 ### Phase 4 — Data panel & notes
-- TanStack Table of all features: search, sort, filter (type, faction, tags, chapter range); row click → flyTo.
+- TanStack Table of all features: search, sort, filter (type, polity incl. descendants, tags, chapter range); row click → flyTo.
+- Polity tree view (collapsible, HRE-style nesting) alongside the table.
 - Map-side filter: dim/hide features not matching the active filter.
 - Notes linked to features and chapters.
 
