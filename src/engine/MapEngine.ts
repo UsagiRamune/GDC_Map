@@ -1,11 +1,15 @@
 import { Viewport } from 'pixi-viewport'
-import { Application, Graphics } from 'pixi.js'
+import { Application, Container, Graphics, Sprite } from 'pixi.js'
+import { chunkBounds, maxLod } from '../lib/chunks.ts'
 import type { Camera } from '../lib/coords.ts'
 import { clampCamera, fitScale } from '../lib/coords.ts'
 import { clamp } from '../lib/math.ts'
 import type { Rect, Size } from '../types/geometry.ts'
+import type { ChunkCoord, TerrainParams } from '../types/terrain.ts'
 import type { WorldSize } from '../types/world.ts'
+import { createChunkTexture } from './chunkTexture.ts'
 import { KeyboardNav } from './KeyboardNav.ts'
+import { TerrainWorkerPool } from './TerrainWorkerPool.ts'
 
 /** Deepest zoom: LOD 0 texels shown at 4 screen pixels each. */
 const MAX_SCALE = 4
@@ -49,6 +53,8 @@ export class MapEngine {
   private readonly world: WorldSize
   private readonly keyboard: KeyboardNav
   private readonly resizeObserver: ResizeObserver
+  private readonly pool: TerrainWorkerPool
+  private readonly terrainLayer = new Container()
   private screen: Size
   private minScale = 0
   private hasFitted = false
@@ -88,6 +94,11 @@ export class MapEngine {
     backdrop.label = 'world-backdrop'
     this.viewport.addChild(backdrop)
 
+    this.terrainLayer.label = 'terrain'
+    this.viewport.addChild(this.terrainLayer)
+    this.pool = new TerrainWorkerPool()
+    void this.showRootChunk()
+
     this.keyboard = new KeyboardNav(() => this.fitWorld())
     app.ticker.add(this.onTick)
 
@@ -102,6 +113,7 @@ export class MapEngine {
     this.resizeObserver.disconnect()
     this.keyboard.destroy()
     this.app.ticker.remove(this.onTick)
+    this.pool.destroy()
     // The viewport unhooks itself from the ticker when destroyed, so it has to go first:
     // app.destroy() tears the ticker down before the stage, and removing a listener from a
     // destroyed ticker throws.
@@ -151,6 +163,27 @@ export class MapEngine {
   }
 
   // ───────────────────────────── internals ─────────────────────────────
+
+  /** Temporary: prove the worker round trip by showing the coarsest chunk over the whole world. */
+  private async showRootChunk(): Promise<void> {
+    const coord: ChunkCoord = { lod: maxLod(this.world), cx: 0, cy: 0 }
+    const params: TerrainParams = {
+      seed: 1,
+      seaLevel: 0.5,
+      worldWidth: this.world.width,
+      worldHeight: this.world.height,
+    }
+    try {
+      const { bitmap } = await this.pool.run({ ...coord, params })
+      const sprite = new Sprite(createChunkTexture(bitmap, coord, this.world))
+      const bounds = chunkBounds(coord)
+      sprite.position.set(bounds.x, bounds.y)
+      sprite.scale.set(2 ** coord.lod)
+      this.terrainLayer.addChild(sprite)
+    } catch (cause) {
+      if (!this.destroyed) console.error('Root chunk generation failed', cause)
+    }
+  }
 
   private applyCamera(camera: Camera): void {
     this.viewport.setZoom(camera.scale, true)
