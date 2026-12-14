@@ -65,3 +65,65 @@ The spec only requires a parent fallback. Also implemented, all in `ChunkManager
   that scrolled away are dropped. At most 4 textures are uploaded per frame.
 - **Regenerating** (seed / sea level): what is on screen stays as a stale fallback and cross-fades.
   When the *seed* changes, off-screen cached chunks are dropped so the old world cannot flash up later.
+
+### D8. Height formula: the spec's `mask · fbm`, with the fbm remapped
+- **Decided:** `height = continentMask · (0.12 + 0.88 · clamp01(0.5 + relief))`, where `relief` is
+  the simplex fbm in about −1…1 (base wavelength 4096 world units, gain 0.56). Heights are in 0…1.
+  No `edits` term yet (Phase 2).
+- **Octaves per LOD:** `octaves = clamp(11 − lod, 1, 11)`. The finest octave used at any level is
+  always 4 texels long, so each level adds exactly the detail it can resolve and nothing aliases.
+- **Continent mask:** 3 octaves of low-frequency simplex (wavelength 10000), domain-warped by 1300
+  units so coasts are not blobby, pushed through a wide `smoothstep`, times the per-axis edge
+  falloff from §5 (ocean within 96 units of the border, full land possible from 1600 units in;
+  both capped at 20 % of the axis on small worlds).
+- **Why the floor (0.12):** with a pure product, land near the coast would be dead flat. The floor
+  plus a wide mask transition lets the relief octaves move the shoreline around — that is where the
+  "more coastline detail as you zoom in" comes from.
+- **Default sea level is 0.3** (was 0.5 in the scaffold): gives 29–32 % land across the seeds tried.
+  The sea level never changes heights, only where water is drawn.
+
+### D9. Chunks sample a pyramid on a world-wide lattice instead of evaluating every octave per texel
+- **Problem:** 11 octaves × 518² texels of simplex noise is ~130 ms per chunk; the budget is 50 ms.
+- **Decided:** each octave is evaluated on a grid just fine enough for its wavelength (16 samples
+  per wave for the large octaves, per texel only for the finest one), and coarse grids are
+  upsampled 2× at a time with Catmull-Rom weights. The grids of all chunks lie on one lattice
+  anchored at the world origin (sample `g` of level `L` sits at texel `(g + 0.5) · 2^L`).
+- **Why the shared lattice matters:** neighbouring chunks compute the texels they share from the
+  same samples with the same arithmetic, so chunk borders are bit-identical (tested), and a parent
+  chunk agrees with its children to within ~0.005 height (tested: < 0.01).
+- **Cost in accuracy:** rendered heights differ from the exact function `sampleHeight()` by at most
+  0.0007 at LOD 0, 0.005 at LOD 4, 0.014 at LOD 6 (tests bound these). Later phases that need a
+  height at a point (city elevation, painting) should use `sampleHeight`, and may see a coastline
+  that is up to a texel off from the rendered one at far zoom.
+- **Measured:** 36–41 ms per chunk in Node (single thread), 45–49 ms average inside the browser
+  workers with 4 running at once (includes `createImageBitmap`). The first chunk after a page load
+  is ~80 ms while the JIT warms up. This is inside the 50 ms budget but without much margin; if
+  Phase 2 edits add cost, the first thing to drop is the per-texel finest octave.
+
+### D10. Climate: temperature by latitude, equator along the middle of the map
+- **Spec says:** "Biome = f(height, moisture, temperature)" without defining the last two.
+- **Decided:** moisture is low-frequency noise (plus a little relief so biome borders are not
+  smooth); temperature is `1 − |latitude|^1.6` with the equator at `y = height / 2` and cold at the
+  top *and* bottom edge, plus noise, minus a lapse rate with elevation. Biome colour is a bilinear
+  blend over a 4 × 3 temperature × moisture palette — no hard biome borders in Phase 1.
+- **Alternative not taken:** a "north is cold, south is hot" world (one hemisphere). Easy to switch
+  in `temperatureAt` if the novel's world wants it — a one-line change, but it changes every map.
+- **No sea ice:** an ice band along the top and bottom edges looked like a picture frame, removed.
+
+### D11. Hillshade: slopes measured over ±2 texels, strength normalised per LOD
+- **Decided:** light from the north-west at 45°. The gradient is taken across 4 texels rather than
+  2, and the vertical exaggeration is scaled per level so the expected shading contrast is the same
+  at every zoom (`hillshadeExaggeration`).
+- **Why:** every finer level adds a steeper octave. With a fixed exaggeration the world view looked
+  right but LOD 0 looked like crumpled foil. Water is not shaded.
+
+### D12. Seeds
+- The world seed is a non-negative integer (up to 15 digits). The seed box accepts any text: plain
+  digits are used as the number itself, anything else (e.g. a name) is hashed with FNV-1a to a
+  32-bit number, so "Eldoria" always gives the same world. Empty input is rejected.
+- Each noise layer (continents, warp x/y, relief, moisture, temperature) gets its own stream
+  derived from the seed, so layers are independent.
+- **Pinned output:** `chunk.test.ts` stores hashes of two generated chunks for seed 1. Saved maps
+  will store a seed, not pixels, so once real maps exist the generator must not change by accident;
+  that test fails if it does. Changing the terrain on purpose means updating those hashes — and,
+  from Phase 5 on, thinking about maps already saved.

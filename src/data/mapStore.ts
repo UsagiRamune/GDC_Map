@@ -4,7 +4,7 @@ import type { WorldSize } from '../types/world.ts'
 import { DEFAULT_WORLD_SIZE } from '../types/world.ts'
 
 export const DEFAULT_SEED = 1
-export const DEFAULT_SEA_LEVEL = 0.5
+export const DEFAULT_SEA_LEVEL = 0.3
 
 /**
  * Document + view settings for the open map. This is the vanilla (React-free) store so non-React
